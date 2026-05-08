@@ -94,6 +94,83 @@ function createSudokuFromState(initial, grid) {
 		},
 
 		/**
+		 * 获取指定格子的候选数集合（1-9中不在行、列、块中的数字）。
+		 *
+		 * @param {number} row
+		 * @param {number} col
+		 * @returns {number[]}
+		 */
+		getCandidates(row, col) {
+			if (_grid[row][col] !== 0) {
+				return []
+			}
+			const candidates = []
+			const used = new Set()
+
+			// 行
+			for (let c = 0; c < 9; c++) {
+				if (_grid[row][c] !== 0) used.add(_grid[row][c])
+			}
+			// 列
+			for (let r = 0; r < 9; r++) {
+				if (_grid[r][col] !== 0) used.add(_grid[r][col])
+			}
+			// 块
+			const blockRow = Math.floor(row / 3) * 3
+			const blockCol = Math.floor(col / 3) * 3
+			for (let r = blockRow; r < blockRow + 3; r++) {
+				for (let c = blockCol; c < blockCol + 3; c++) {
+					if (_grid[r][c] !== 0) used.add(_grid[r][c])
+				}
+			}
+
+			for (let n = 1; n <= 9; n++) {
+				if (!used.has(n)) candidates.push(n)
+			}
+			return candidates
+		},
+
+		/**
+		 * 检查当前棋盘是否有效（无重复数字在行、列、块中）。
+		 *
+		 * @returns {boolean}
+		 */
+		isValid() {
+			// 检查行
+			for (let r = 0; r < 9; r++) {
+				const seen = new Set()
+				for (let c = 0; c < 9; c++) {
+					const v = _grid[r][c]
+					if (v !== 0 && seen.has(v)) return false
+					seen.add(v)
+				}
+			}
+			// 检查列
+			for (let c = 0; c < 9; c++) {
+				const seen = new Set()
+				for (let r = 0; r < 9; r++) {
+					const v = _grid[r][c]
+					if (v !== 0 && seen.has(v)) return false
+					seen.add(v)
+				}
+			}
+			// 检查块
+			for (let br = 0; br < 3; br++) {
+				for (let bc = 0; bc < 3; bc++) {
+					const seen = new Set()
+					for (let r = br * 3; r < br * 3 + 3; r++) {
+						for (let c = bc * 3; c < bc * 3 + 3; c++) {
+							const v = _grid[r][c]
+							if (v !== 0 && seen.has(v)) return false
+							seen.add(v)
+						}
+					}
+				}
+			}
+			return true
+		},
+
+		/**
 		 * 在可编辑格写入数字；题目给定格忽略。
 		 *
 		 * @param {{ row: number, col: number, value: number }} move
@@ -192,6 +269,11 @@ function cloneHistoryEntry(entry) {
  *   redo: () => void
  *   canUndo: () => boolean
  *   canRedo: () => boolean
+ *   getHint: () => { candidates: { row: number, col: number, candidates: number[] } | null, nextMove: { row: number, col: number, value: number } | null }
+ *   enterExplore: () => { row: number, col: number, candidates: number[] } | null
+ *   tryExploreGuess: (value: number) => boolean
+ *   backtrackExplore: () => void
+ *   isInExploreMode: () => boolean
  *   toJSON: () => object
  * }}
  */
@@ -203,6 +285,14 @@ export function createGame({ sudoku }) {
 	let undoStack = []
 	/** @type {{ row: number, col: number, oldValue: number, newValue: number }[]} */
 	let redoStack = []
+
+	// Explore mode
+	/** @type {boolean} */
+	let inExploreMode = false
+	/** @type {{ row: number, col: number, triedValues: number[], currentValue: number } | null} */
+	let exploreCell = null
+	/** @type {string[]} */
+	let failedStates = []
 
 	/**
 	 * @param {number} row
@@ -277,6 +367,128 @@ export function createGame({ sudoku }) {
 
 		canRedo() {
 			return redoStack.length > 0
+		},
+
+		/**
+		 * 获取提示：候选提示和下一步提示。
+		 *
+		 * @returns {{ candidates: { row: number, col: number, candidates: number[] } | null, nextMove: { row: number, col: number, value: number } | null }}
+		 */
+		getHint() {
+			let candidatesHint = null
+			let nextMove = null
+
+			// 找到第一个有候选数的格子作为候选提示
+			for (let r = 0; r < 9 && !candidatesHint; r++) {
+				for (let c = 0; c < 9 && !candidatesHint; c++) {
+					if (_sudoku.peek(r, c) === 0) {
+						const candidates = _sudoku.getCandidates(r, c)
+						if (candidates.length > 0) {
+							candidatesHint = { row: r, col: c, candidates }
+						}
+					}
+				}
+			}
+
+			// 找到只有一个候选数的格子作为下一步提示
+			for (let r = 0; r < 9 && !nextMove; r++) {
+				for (let c = 0; c < 9 && !nextMove; c++) {
+					if (_sudoku.peek(r, c) === 0) {
+						const candidates = _sudoku.getCandidates(r, c)
+						if (candidates.length === 1) {
+							nextMove = { row: r, col: c, value: candidates[0] }
+						}
+					}
+				}
+			}
+
+			return { candidates: candidatesHint, nextMove }
+		},
+
+		/**
+		 * 进入探索模式，选择一个有多个候选数的格子。
+		 *
+		 * @returns {{ row: number, col: number, candidates: number[] } | null}
+		 */
+		enterExplore() {
+			if (inExploreMode) return null
+
+			// 找到第一个有多个候选数的格子
+			for (let r = 0; r < 9; r++) {
+				for (let c = 0; c < 9; c++) {
+					if (_sudoku.peek(r, c) === 0) {
+						const candidates = _sudoku.getCandidates(r, c)
+						if (candidates.length > 1) {
+							inExploreMode = true
+							exploreCell = { row: r, col: c, triedValues: [], currentValue: 0 }
+							return { row: r, col: c, candidates }
+						}
+					}
+				}
+			}
+			return null // 没有需要探索的格子
+		},
+
+		/**
+		 * 在探索模式中尝试一个值。
+		 *
+		 * @param {number} value
+		 * @returns {boolean} true if successful, false if conflict
+		 */
+		tryExploreGuess(value) {
+			if (!inExploreMode || !exploreCell) return false
+
+			const { row, col } = exploreCell
+			_sudoku.guess({ row, col, value })
+			exploreCell.currentValue = value
+			exploreCell.triedValues.push(value)
+
+			if (!_sudoku.isValid()) {
+				// 冲突，记录失败状态
+				failedStates.push(_sudoku.toString())
+				// 撤销
+				_sudoku.guess({ row, col, value: 0 })
+				exploreCell.currentValue = 0
+				return false
+			}
+			return true
+		},
+
+		/**
+		 * 回溯探索，尝试下一个候选值或回到起点。
+		 *
+		 * @returns {void}
+		 */
+		backtrackExplore() {
+			if (!inExploreMode || !exploreCell) return
+
+			const { row, col, triedValues, currentValue } = exploreCell
+			if (currentValue !== 0) {
+				_sudoku.guess({ row, col, value: 0 })
+				exploreCell.currentValue = 0
+			}
+
+			const candidates = _sudoku.getCandidates(row, col)
+			const remaining = candidates.filter(v => !triedValues.includes(v))
+
+			if (remaining.length > 0) {
+				// 尝试下一个
+				const nextValue = remaining[0]
+				this.tryExploreGuess(nextValue)
+			} else {
+				// 所有候选值都试过了，退出探索
+				inExploreMode = false
+				exploreCell = null
+			}
+		},
+
+		/**
+		 * 检查是否在探索模式中。
+		 *
+		 * @returns {boolean}
+		 */
+		isInExploreMode() {
+			return inExploreMode
 		},
 
 		toJSON() {

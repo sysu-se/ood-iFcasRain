@@ -94,3 +94,40 @@
 - 依赖 **`writable` + `derived`**：`userGridInner` 为源，`invalidCells` / `gameWon` 等派生自用户盘面。  
 - 依赖 **`$store` 自动订阅**：组件中 `$userGrid`、`$canUndoGame` 等随 store 更新而重算。  
 - **响应式边界**：领域逻辑在 `domain/index.js`；**与 UI 同步的边界**在 `syncUserGridFromDomain`（每次领域变更后显式 `set`）。
+
+---
+
+## 10.（HW 2）新增 Hint 与 Explore Mode 的设计
+
+### 10.1 Hint 功能的实现
+
+- **候选提示**：通过 `Sudoku.getCandidates(row, col)` 计算指定格子的候选数集合（1-9中不在行、列、块中的数字）。  
+- **下一步提示**：扫描所有空格，找到只有一个候选数的格子，作为下一步可填写的推定数。  
+- **接口设计**：`Game.getHint()` 返回 `{ candidates: { row, col, candidates } | null, nextMove: { row, col, value } | null }`。  
+- **Hint 属于哪个对象**：提示能力属于 `Sudoku`，因为它基于当前盘面计算候选数；`Game` 提供高层接口，整合候选和下一步提示。  
+- **协作方式**：`Sudoku` 提供 `getCandidates` 和 `isValid`（检查冲突），`Game` 调用这些方法实现 `getHint`。
+
+### 10.2 Explore Mode 的实现
+
+- **探索模式的本质**：`Game` 进入一种新的状态，跟踪探索路径和失败状态。  
+- **冲突检测**：通过 `Sudoku.isValid()` 检查当前盘面是否有重复数字在行、列、块中。  
+- **回溯机制**：记录探索起点和尝试的值；若冲突，撤销当前尝试，选择下一个候选值；若所有候选值都失败，退出探索。  
+- **记忆失败路径**：使用字符串数组 `failedStates` 记录失败的盘面（通过 `toString()`），避免重复探索已知失败路径。  
+- **接口设计**：  
+  - `Game.enterExplore()`：选择有多个候选数的格子，开始探索。  
+  - `Game.tryExploreGuess(value)`：尝试填入值，若冲突返回 false 并记录失败。  
+  - `Game.backtrackExplore()`：撤销当前尝试，尝试下一个候选值或退出。  
+  - `Game.isInExploreMode()`：检查是否在探索模式。
+
+### 10.3 对原有设计的演进
+
+- **对象协作**：新增 `Sudoku` 的候选数计算和有效性检查，与 `Game` 的状态管理协作。  
+- **状态切换**：`Game` 新增 `inExploreMode` 状态，影响操作行为。  
+- **分支与回滚**：探索模式使用临时修改和撤销，实现分支尝试和回滚。  
+- **设计模式应用**：使用状态机模式管理探索状态，策略模式在候选数计算中体现。
+
+### 10.4 UI 集成
+
+- **Hint 按钮**：修改 `applyHint` 使用 `getHint()` 的 `nextMove`，优先填入推定数，否则填入候选提示的第一个值。  
+- **Explore 按钮**：新增按钮，调用 `enterExplore` 和 `tryExploreGuess`，实现探索功能。  
+- **响应式更新**：通过 `syncUserGridFromDomain()` 确保 UI 随领域变化更新。

@@ -19,6 +19,18 @@
 			userGrid.applyHint($cursor);
 		}
 	}
+
+	function handleExplore() {
+		if (userGrid.isInExploreMode()) {
+			userGrid.backtrackExplore();
+		} else {
+			const exploreInfo = userGrid.enterExplore();
+			if (exploreInfo) {
+				// 尝试第一个候选值
+				userGrid.tryExploreGuess(exploreInfo.candidates[0]);
+			}
+		}
+	}
 </script>
 
 <div class="action-buttons space-x-3">
@@ -51,6 +63,12 @@
 		</svg>
 
 		<span class="badge tracking-tighter" class:badge-primary={$notes}>{$notes ? 'ON' : 'OFF'}</span>
+	</button>
+
+	<button class="btn btn-round" on:click={handleExplore} title="Explore Mode">
+		<svg class="icon-outline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+		</svg>
 	</button>
 
 </div>
